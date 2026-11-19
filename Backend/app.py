@@ -1,8 +1,8 @@
-
 import os
 from pathlib import Path
 
 from flask import Flask, jsonify, request
+from flask_cors import CORS
 from dotenv import load_dotenv
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
@@ -10,6 +10,8 @@ from pymongo.errors import PyMongoError
 from bson import ObjectId
 from bson.errors import InvalidId
 import requests
+import random
+from datetime import datetime, timezone
 
 # Load MongoDB credentials
 env_path = Path(__file__).resolve().parent / "atlas-credentials.env"
@@ -29,14 +31,15 @@ db = client[DB_NAME]
 # Create Flask application
 app = Flask(__name__)
 
-
-# Test Flask
-@app.route("/api/health", methods=["GET"])
-def health():
-    return jsonify({
-        "message": "Flask backend is running!"
-    })
-
+# Allow the React frontend to communicate with Flask
+CORS(app, resources={
+    r"/api/*": {
+        "origins": [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173"
+        ]
+    }
+})
 
 # Test MongoDB Atlas connection
 @app.route("/api/db-test", methods=["GET"])
@@ -253,7 +256,8 @@ def add_dish(category_id):
             "id": str(ObjectId()),
             "name": name.strip(),
             "mealDbId": meal_db_id,
-            "imageUrl": image_url
+            "imageUrl": image_url,
+            "used": False
         }
 
         # Add dish to the category's dishes array
@@ -424,6 +428,509 @@ def search_meals():
         return jsonify({
             "error": "Unable to search meals right now"
         }), 502
+
+
+# Retrieve categories in the saved randomization order
+def get_ordered_categories():
+    categories = list(
+        db["Categories"].find().sort("_id", 1)
+    )
+
+    order_state = db["AppState"].find_one({
+        "_id": "categoryOrder"
+    })
+
+    if not order_state:
+        return categories
+
+    saved_ids = order_state.get("categoryIds", [])
+
+    # Map category IDs to their documents
+    category_map = {
+        str(category["_id"]): category
+        for category in categories
+    }
+
+    # Follow the saved order, ignoring deleted categories
+    ordered_categories = [
+        category_map[category_id]
+        for category_id in saved_ids
+        if category_id in category_map
+    ]
+
+    # Append newly created categories
+    ordered_ids = {
+        str(category["_id"])
+        for category in ordered_categories
+    }
+
+    for category in categories:
+        if str(category["_id"]) not in ordered_ids:
+            ordered_categories.append(category)
+
+    return ordered_categories
+
+# Select a dish using category rotation
+@app.route("/api/randomize", methods=["POST"])
+def randomize_dish():
+    try:
+        categories = get_ordered_categories()
+
+        if not categories:
+            return jsonify({
+                "error": "No categories available"
+            }), 404
+
+        state = db["AppState"].find_one({"_id": "randomizer"})
+
+        # Prevent a new selection while another is pending
+        if state and state.get("pendingSelection"):
+            return jsonify({
+                "error": "A random selection is already pending",
+                "message": "Accept or decline the current dish first"
+            }), 409
+
+        cycle_index = state.get("cycleIndex", 0) if state else 0
+
+        # Find the next category with available dishes
+        for attempt in range(len(categories)):
+            index = (cycle_index + attempt) % len(categories)
+            category = categories[index]
+
+            dishes = [
+                dish for dish in category.get("dishes", [])
+                if not dish.get("used", False)
+            ]
+
+            if not dishes:
+                continue
+
+            # Choose a random dish
+            dish = random.choice(dishes)
+
+            # Save the next category position
+            next_index = (index + 1) % len(categories)
+
+            # Remember the selected dish until accepted or declined
+            db["AppState"].update_one(
+                {"_id": "randomizer"},
+                {
+                    "$set": {
+                        "cycleIndex": next_index,
+                        "pendingSelection": {
+                            "categoryId": str(category["_id"]),
+                            "dishId": dish["id"],
+                            "categoryIndex": index
+                        }
+                    }
+                },
+                upsert=True
+            )
+
+            return jsonify({
+                "category": category["title"],
+                "cardId": str(category["_id"]),
+                "dish": dish["name"],
+                "dishId": dish["id"],
+                "mealDbId": dish.get("mealDbId"),
+                "imageUrl": dish.get("imageUrl"),
+                "isLastDish": len(dishes) == 1
+            }), 200
+
+        return jsonify({
+            "error": "No dishes available"
+        }), 404
+
+    except PyMongoError:
+        app.logger.exception("Randomization failed")
+
+        return jsonify({
+            "error": "Failed to randomize dish"
+        }), 500
+
+
+
+# Save an accepted dish to selection history
+def add_to_history(dish_name, source):
+    history_collection = db["History"]
+
+    new_entry = {
+        "dishName": dish_name,
+        "source": source,
+        "chosenAt": datetime.now(timezone.utc)
+    }
+
+    history_collection.insert_one(new_entry)
+
+    # Keep only the 30 most recent history entries
+    old_entries = list(
+        history_collection.find(
+            {},
+            {"_id": 1}
+        )
+        .sort([("chosenAt", -1), ("_id", -1)])
+        .skip(30)
+    )
+
+    if old_entries:
+        history_collection.delete_many({
+            "_id": {
+                "$in": [entry["_id"] for entry in old_entries]
+            }
+        })
+
+
+# Accept a selected dish
+@app.route(
+    "/api/categories/<category_id>/dishes/<dish_id>/accept",
+    methods=["POST"]
+)
+def accept_dish(category_id, dish_id):
+    try:
+        try:
+            object_id = ObjectId(category_id)
+        except InvalidId:
+            return jsonify({
+                "error": "Invalid category ID"
+            }), 400
+
+        # Determine how the dish was selected
+        data = request.get_json(silent=True) or {}
+
+        if not isinstance(data, dict):
+            return jsonify({
+                "error": "A JSON object is required"
+            }), 400
+
+        source = data.get("source", "random")
+
+        if source not in ["random", "manual"]:
+            return jsonify({
+                "error": "Source must be 'random' or 'manual'"
+            }), 400
+
+        # Verify the pending randomizer selection
+        if source == "random":
+            state = db["AppState"].find_one({
+                "_id": "randomizer"
+            })
+
+            pending = state.get("pendingSelection") if state else None
+
+            if not pending:
+                return jsonify({
+                    "error": "No pending random selection"
+                }), 409
+
+            if (
+                pending.get("categoryId") != category_id
+                or pending.get("dishId") != dish_id
+            ):
+                return jsonify({
+                    "error": "Dish does not match pending selection"
+                }), 409
+
+        category = db["Categories"].find_one({
+            "_id": object_id
+        })
+
+        if not category:
+            return jsonify({
+                "error": "Category not found"
+            }), 404
+
+        dishes = category.get("dishes", [])
+
+        selected_dish = next(
+            (dish for dish in dishes if dish["id"] == dish_id),
+            None
+        )
+
+        if not selected_dish:
+            return jsonify({
+                "error": "Dish not found"
+            }), 404
+
+        if selected_dish.get("used", False):
+            return jsonify({
+                "error": "Dish has already been used"
+            }), 409
+
+        # Check how many unused dishes remain
+        available_dishes = [
+            dish for dish in dishes
+            if not dish.get("used", False)
+        ]
+
+        # Preserve original React behavior:
+        # Reset the category when its last dish is accepted
+        if len(available_dishes) == 1:
+            db["Categories"].update_one(
+                {"_id": object_id},
+                {"$set": {"dishes.$[].used": False}}
+            )
+            
+            add_to_history(selected_dish["name"], source)
+
+            if source == "random":
+                db["AppState"].update_one(
+                    {"_id": "randomizer"},
+                    {"$unset": {"pendingSelection": ""}}
+                )
+
+
+            return jsonify({
+                "message": "Dish accepted. Category reset.",
+                "categoryReset": True
+            }), 200
+
+        # Otherwise mark the selected dish as used
+        db["Categories"].update_one(
+            {
+                "_id": object_id,
+                "dishes.id": dish_id
+            },
+            {
+                "$set": {
+                    "dishes.$.used": True
+                }
+            }
+        )
+
+        add_to_history(selected_dish["name"], source)
+        if source == "random":
+            db["AppState"].update_one(
+                {"_id": "randomizer"},
+                {"$unset": {"pendingSelection": ""}}
+            )
+
+        return jsonify({
+            "message": "Dish accepted successfully",
+            "categoryReset": False
+        }), 200
+
+    except PyMongoError:
+        app.logger.exception("Failed to accept dish")
+
+        return jsonify({
+            "error": "Failed to accept dish"
+        }), 500
+
+# Decline a randomized dish
+@app.route("/api/randomize/decline", methods=["POST"])
+def decline_dish():
+    try:
+        state_collection = db["AppState"]
+
+        state = state_collection.find_one({
+            "_id": "randomizer"
+        })
+
+        if not state:
+            return jsonify({
+                "error": "No randomizer state found"
+            }), 404
+
+        pending = state.get("pendingSelection")
+
+        if not pending:
+            return jsonify({
+                "error": "No pending selection to decline"
+            }), 409
+
+        # Find the current position of the selected category
+        # using the saved category order
+        categories = get_ordered_categories()
+
+        category_index = next(
+            (
+                index for index, category in enumerate(categories)
+                if str(category["_id"]) == pending["categoryId"]
+            ),
+            None
+        )
+
+        if category_index is None:
+            return jsonify({
+                "error": "Selected category no longer exists"
+            }), 404
+
+        # Return to the selected category
+        state_collection.update_one(
+            {"_id": "randomizer"},
+            {
+                "$set": {
+                    "cycleIndex": category_index
+                },
+                "$unset": {
+                    "pendingSelection": ""
+                }
+            }
+        )
+
+        return jsonify({
+            "message": "Dish declined successfully",
+            "cycleIndex": category_index
+        }), 200
+
+    except PyMongoError:
+        app.logger.exception("Failed to decline dish")
+
+        return jsonify({
+            "error": "Failed to decline dish"
+        }), 500
+
+# Restore a previously used dish
+@app.route(
+    "/api/categories/<category_id>/dishes/<dish_id>/restore",
+    methods=["POST"]
+)
+def restore_dish(category_id, dish_id):
+    try:
+        # Validate category ID
+        try:
+            object_id = ObjectId(category_id)
+        except InvalidId:
+            return jsonify({
+                "error": "Invalid category ID"
+            }), 400
+
+        # Find the category and dish
+        category = db["Categories"].find_one({
+            "_id": object_id
+        })
+
+        if not category:
+            return jsonify({
+                "error": "Category not found"
+            }), 404
+
+        dish = next(
+            (
+                item for item in category.get("dishes", [])
+                if item["id"] == dish_id
+            ),
+            None
+        )
+
+        if not dish:
+            return jsonify({
+                "error": "Dish not found"
+            }), 404
+
+        # Mark the dish as available again
+        db["Categories"].update_one(
+            {
+                "_id": object_id,
+                "dishes.id": dish_id
+            },
+            {
+                "$set": {
+                    "dishes.$.used": False
+                }
+            }
+        )
+
+        return jsonify({
+            "message": "Dish restored successfully",
+            "dishId": dish_id,
+            "used": False
+        }), 200
+
+    except PyMongoError:
+        app.logger.exception("Failed to restore dish")
+
+        return jsonify({
+            "error": "Failed to restore dish"
+        }), 500
+
+
+# Get the 30 most recent dish selections
+@app.route("/api/history", methods=["GET"])
+def get_history():
+    try:
+        history = list(
+            db["History"]
+            .find()
+            .sort("chosenAt", -1)
+            .limit(30)
+        )
+
+        # Convert MongoDB IDs into strings
+        for item in history:
+            item["id"] = str(item.pop("_id"))
+
+        return jsonify(history), 200
+
+    except PyMongoError:
+        app.logger.exception("Failed to retrieve history")
+
+        return jsonify({
+            "error": "Failed to retrieve history"
+        }), 500
+
+
+# Save the category order used by the randomizer
+@app.route("/api/categories/order", methods=["PUT"])
+def update_category_order():
+    try:
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict):
+            return jsonify({
+                "error": "A JSON object is required"
+            }), 400
+
+        category_ids = data.get("categoryIds")
+
+        if not isinstance(category_ids, list):
+            return jsonify({
+                "error": "categoryIds must be an array"
+            }), 400
+
+        if not all(isinstance(cid, str) for cid in category_ids):
+            return jsonify({
+                "error": "All category IDs must be strings"
+            }), 400
+
+        if len(category_ids) != len(set(category_ids)):
+            return jsonify({
+                "error": "Duplicate category IDs are not allowed"
+            }), 400
+
+        # Retrieve existing category IDs
+        categories = list(
+            db["Categories"].find({}, {"_id": 1})
+        )
+
+        existing_ids = {
+            str(category["_id"]) for category in categories
+        }
+
+        # Ensure every category is included exactly once
+        if set(category_ids) != existing_ids:
+            return jsonify({
+                "error": "categoryIds must contain every existing category exactly once"
+            }), 400
+
+        # Save order separately from carousel card positions
+        db["AppState"].update_one(
+            {"_id": "categoryOrder"},
+            {"$set": {"categoryIds": category_ids}},
+            upsert=True
+        )
+
+        return jsonify({
+            "message": "Category order updated successfully",
+            "categoryIds": category_ids
+        }), 200
+
+    except PyMongoError:
+        app.logger.exception("Failed to update category order")
+
+        return jsonify({
+            "error": "Failed to update category order"
+        }), 500
 
 
 if __name__ == "__main__":
