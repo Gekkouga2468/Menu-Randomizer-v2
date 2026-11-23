@@ -26,3 +26,4 @@ dist-ssr
 .venv/
 *.pyc
 backend/venv/
+firebase-service-account.json
