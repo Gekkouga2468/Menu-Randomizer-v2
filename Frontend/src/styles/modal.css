@@ -170,3 +170,20 @@
   text-align: center;
 }
 
+/* Keep result modals within the viewport */
+.resultModal {
+  max-height: 90dvh;
+  max-width: 92vw;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.resultModal .resultDish {
+  overflow-wrap: anywhere;
+  font-size: clamp(1.5rem, 4vw, 2.2rem);
+}
+
+.resultModal .resultActions {
+  flex-shrink: 0;
+}

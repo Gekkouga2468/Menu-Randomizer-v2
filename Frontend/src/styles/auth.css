@@ -1,0 +1,98 @@
+/* Authentication control position */
+.authControl {
+  position: absolute;
+  top: 1.5vw;
+  left: 1.5vw;
+  z-index: 40;
+  max-width: calc(100% - 6rem);
+}
+
+/* Authentication container */
+.auth-container {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+/* Signed-in user information */
+.auth-user {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.auth-user span {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  font-weight: bold;
+}
+
+/* Profile picture */
+.auth-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+/* Sign-in and sign-out buttons */
+.auth-container button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: white;
+  background: black;
+  border: none;
+  border-radius: 2rem;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.auth-container button:hover {
+  background: #333;
+}
+
+.auth-container button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Authentication error message */
+.auth-error {
+  margin: 0;
+  color: #c62828;
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+/* Mobile layout */
+@media (orientation: portrait) {
+  .authControl {
+    top: 1rem;
+    left: 1rem;
+  }
+
+  .auth-user {
+    gap: 0.4rem;
+  }
+
+  .auth-user span {
+    max-width: 90px;
+    font-size: 0.8rem;
+  }
+
+  .auth-avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .auth-container button {
+    padding: 0.5rem 0.8rem;
+    font-size: 0.8rem;
+  }
+}

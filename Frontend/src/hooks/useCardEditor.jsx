@@ -1,10 +1,24 @@
 import { useState } from "react";
+import { auth } from "../firebase";
+
+import {
+  updateMenuCategory,
+  addMenuDish,
+  updateMenuDish,
+  deleteMenuDish,
+} from "../services/menuService";
 
 export default function useCardEditor({
   activeCardData,
   selectedCard,
   setCards,
   defaultTitle,
+  isGuest,
+  activeMenuId,
+  refreshCloudMenu,
+  categoryProcessing,
+  setCategoryProcessing,
+  setActiveMenuError,
 }) {
   const [showInput, setShowInput] = useState(false);
   const [inputValue, setInputValue] = useState("");
@@ -45,7 +59,9 @@ export default function useCardEditor({
     setEditDishes((prev) => prev.filter((dish) => dish.id !== dishId));
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
+    if (!activeCardData || categoryProcessing) return;
+
     const trimmedTitle = editTitle.trim() || defaultTitle;
 
     const cleanedDishes = editDishes
@@ -55,18 +71,84 @@ export default function useCardEditor({
       }))
       .filter((dish) => dish.name !== "");
 
-    setCards((prevCards) =>
-      prevCards.map((card) =>
-        card.id === selectedCard
-          ? {
-              ...card,
-              title: trimmedTitle,
-              dishes: cleanedDishes,
-            }
-          : card,
-      ),
-    );
+    // Guest mode
+    if (isGuest) {
+      setCards((prevCards) =>
+        prevCards.map((card) =>
+          card.id === selectedCard
+            ? {
+                ...card,
+                title: trimmedTitle,
+                dishes: cleanedDishes,
+              }
+            : card,
+        ),
+      );
+    } else {
+      // Signed-in mode
+      if (!activeMenuId || !auth.currentUser) return;
 
+      const menuId = activeMenuId;
+      const categoryId = selectedCard;
+      const userId = auth.currentUser.uid;
+
+      const originalDishes = activeCardData.dishes;
+
+      setCategoryProcessing(true);
+      setActiveMenuError("");
+
+      try {
+        // Rename category if its title changed
+        if (trimmedTitle !== activeCardData.title) {
+          await updateMenuCategory(menuId, categoryId, trimmedTitle);
+        }
+
+        // Delete removed dishes
+        for (const dish of originalDishes) {
+          if (auth.currentUser?.uid !== userId) return;
+
+          const stillExists = cleanedDishes.some((item) => item.id === dish.id);
+
+          if (!stillExists) {
+            await deleteMenuDish(menuId, categoryId, dish.id);
+          }
+        }
+
+        // Update renamed dishes
+        for (const dish of cleanedDishes) {
+          if (auth.currentUser?.uid !== userId) return;
+
+          const originalDish = originalDishes.find(
+            (item) => item.id === dish.id,
+          );
+
+          if (originalDish && originalDish.name !== dish.name) {
+            await updateMenuDish(menuId, categoryId, dish.id, dish.name);
+          }
+        }
+
+        if (auth.currentUser?.uid !== userId) return;
+
+        await refreshCloudMenu(menuId);
+      } catch (error) {
+        if (auth.currentUser?.uid !== userId) return;
+
+        console.error("Failed to save category:", error);
+
+        // Reload in case some changes were already saved
+        await refreshCloudMenu(menuId);
+
+        if (auth.currentUser?.uid !== userId) return;
+
+        setActiveMenuError(error.message || "Unable to save category.");
+
+        return;
+      } finally {
+        setCategoryProcessing(false);
+      }
+    }
+
+    // Close editing mode
     setIsEditing(false);
     setEditTitle("");
     setEditDishes([]);
@@ -78,26 +160,58 @@ export default function useCardEditor({
     setShowInput(true);
   };
 
-  const handleDone = () => {
+  const handleDone = async () => {
     const trimmed = inputValue.trim();
-    if (!trimmed || selectedCard === null) return;
 
-    setCards((prevCards) =>
-      prevCards.map((card) => {
-        if (card.id !== selectedCard) return card;
+    if (!trimmed || selectedCard === null || categoryProcessing) return;
 
-        return {
-          ...card,
-          dishes: [
-            ...card.dishes,
-            {
-              id: Date.now(),
-              name: trimmed,
-            },
-          ],
-        };
-      }),
-    );
+    // Guest mode
+    if (isGuest) {
+      setCards((prevCards) =>
+        prevCards.map((card) => {
+          if (card.id !== selectedCard) return card;
+
+          return {
+            ...card,
+            dishes: [
+              ...card.dishes,
+              {
+                id: crypto.randomUUID(),
+                name: trimmed,
+              },
+            ],
+          };
+        }),
+      );
+    } else {
+      // Signed-in mode
+      if (!activeMenuId || !auth.currentUser) return;
+
+      const menuId = activeMenuId;
+      const categoryId = selectedCard;
+      const userId = auth.currentUser.uid;
+
+      setCategoryProcessing(true);
+      setActiveMenuError("");
+
+      try {
+        await addMenuDish(menuId, categoryId, trimmed);
+
+        if (auth.currentUser?.uid !== userId) return;
+
+        await refreshCloudMenu(menuId);
+      } catch (error) {
+        if (auth.currentUser?.uid !== userId) return;
+
+        console.error("Failed to add dish:", error);
+
+        setActiveMenuError(error.message || "Unable to add dish.");
+
+        return;
+      } finally {
+        setCategoryProcessing(false);
+      }
+    }
 
     setInputValue("");
     setShowInput(false);

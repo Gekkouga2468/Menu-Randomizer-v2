@@ -79,6 +79,8 @@ db["Menus"].create_index(
 
 # Create Flask application
 app = Flask(__name__)
+# Limit incoming request bodies to 2 MB
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
 # Allow the React frontend to communicate with Flask
 CORS(app, resources={
@@ -2006,7 +2008,9 @@ def randomize_menu_dish(menu_id):
                 {
                     "_id": menu["_id"],
                     "ownerId": request.firebase_uid,
-                    "randomizerState.pendingSelection": None
+                    "randomizerState.pendingSelection": None,
+                    "randomizerState.cycleIndex": cycle_index,
+                    "categories": categories
                 },
                 {
                     "$set": {
@@ -2019,9 +2023,9 @@ def randomize_menu_dish(menu_id):
 
             if result.matched_count == 0:
                 return jsonify({
-                    "error": "A random selection is already pending"
+                    "error": "Menu or randomizer state changed",
+                    "message": "Refresh the menu and try again"
                 }), 409
-
             return jsonify({
                 "category": category["title"],
                 "cardId": category["id"],
@@ -2398,9 +2402,7 @@ def update_menu_category_order(menu_id):
                 "_id": menu["_id"],
                 "ownerId": request.firebase_uid,
                 "randomizerState.pendingSelection": None,
-                "categories.id": {
-                    "$all": category_ids
-                }
+                "categories": categories
             },
             {
                 "$set": {

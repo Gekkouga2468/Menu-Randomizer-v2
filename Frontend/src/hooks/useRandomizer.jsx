@@ -1,5 +1,11 @@
 import { useRef, useState } from "react";
 
+import {
+  randomizeMenuDish,
+  acceptMenuDish,
+  declineMenuDish,
+} from "../services/menuService";
+
 export default function useRandomizer({
   cards,
   cardCycle,
@@ -12,6 +18,11 @@ export default function useRandomizer({
   setRotation,
   velocity,
   skipAnimation,
+  isGuest,
+  activeMenuId,
+  refreshCloudMenu,
+  categoryProcessing,
+  setCategoryProcessing,
 }) {
   const isSpinning = useRef(false);
   const [isSpinningState, setIsSpinningState] = useState(false);
@@ -66,8 +77,47 @@ export default function useRandomizer({
     requestAnimationFrame(animate);
   };
 
-  const handleRandomize = () => {
-    if (cardCycle.length === 0 || isSpinning.current) return;
+  const handleRandomize = async () => {
+    if (isSpinning.current || categoryProcessing || result) return;
+
+    // Cloud randomizer
+    if (!isGuest) {
+      if (!activeMenuId) {
+        alert("Please create or select a menu first.");
+        return;
+      }
+
+      setCategoryProcessing(true);
+
+      try {
+        const selection = await randomizeMenuDish(activeMenuId);
+
+        const cardPositionIndex =
+          cards.findIndex((card) => card.id === selection.cardId) + 2;
+
+        const targetAngle = -(cardPositionIndex - 1) * (360 / quantity);
+
+        if (skipAnimation) {
+          velocity.current = 0;
+          setRotation(targetAngle);
+          setResult(selection);
+        } else {
+          spinToCategory(cardPositionIndex, () => {
+            setResult(selection);
+          });
+        }
+      } catch (error) {
+        alert(error.message || "Unable to randomize dish.");
+        await refreshCloudMenu(activeMenuId);
+      } finally {
+        setCategoryProcessing(false);
+      }
+
+      return;
+    }
+
+    // Existing guest randomizer
+    if (cardCycle.length === 0) return;
 
     let attempts = 0;
     let searchIndex = cycleIndex % cardCycle.length;
@@ -127,10 +177,32 @@ export default function useRandomizer({
     alert("All dishes have been used!");
   };
 
-  const handleAccept = () => {
-    if (!result) return;
+  const handleAccept = async () => {
+    if (!result || categoryProcessing) return;
 
+    // Cloud mode
+    if (!isGuest) {
+      if (!activeMenuId) return;
+
+      setCategoryProcessing(true);
+
+      try {
+        await acceptMenuDish(activeMenuId, result.cardId, result.dishId);
+
+        setResult(null);
+        await refreshCloudMenu(activeMenuId);
+      } catch (error) {
+        alert(error.message || "Unable to accept dish.");
+      } finally {
+        setCategoryProcessing(false);
+      }
+
+      return;
+    }
+
+    // Guest mode
     const matchingCard = cards.find((card) => card.id === result.cardId);
+
     if (!matchingCard) return;
 
     setUsedDishIds((prev) => {
@@ -146,8 +218,34 @@ export default function useRandomizer({
     setResult(null);
   };
 
-  const handleDecline = () => {
-    setCycleIndex((prev) => (prev - 1 + cardCycle.length) % cardCycle.length);
+  const handleDecline = async () => {
+    if (!result || categoryProcessing) return;
+
+    // Cloud mode
+    if (!isGuest) {
+      if (!activeMenuId) return;
+
+      setCategoryProcessing(true);
+
+      try {
+        await declineMenuDish(activeMenuId);
+
+        setResult(null);
+        await refreshCloudMenu(activeMenuId);
+      } catch (error) {
+        alert(error.message || "Unable to decline dish.");
+      } finally {
+        setCategoryProcessing(false);
+      }
+
+      return;
+    }
+
+    // Guest mode
+    if (cardCycle.length > 0) {
+      setCycleIndex((prev) => (prev - 1 + cardCycle.length) % cardCycle.length);
+    }
+
     setResult(null);
   };
 

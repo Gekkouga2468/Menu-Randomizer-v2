@@ -1,0 +1,159 @@
+/* ==================================================
+   Food details
+   ================================================== */
+
+.foodDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  width: 100%;
+  min-height: 0;
+  max-height: 55vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.8rem;
+  box-sizing: border-box;
+}
+
+.foodDetailsImage {
+  display: block;
+  width: 100%;
+  height: 280px;
+  max-height: 280px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 0.8rem;
+}
+
+.foodDetails h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+/* Nutrition */
+
+.foodNutrition {
+  width: 100%;
+}
+
+.nutritionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.nutritionGrid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.6rem;
+  background: #e0e0e0;
+  border-radius: 0.5rem;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+/* Ingredients */
+
+.foodIngredients {
+  text-align: left;
+}
+
+.foodIngredients ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.95rem;
+}
+
+.foodIngredients li {
+  margin-bottom: 0.3rem;
+}
+
+/* ==================================================
+   Meal search
+   ================================================== */
+
+.mealSearch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  width: 100%;
+  min-height: 0;
+  padding: 0 1rem;
+  box-sizing: border-box;
+}
+
+.mealSearchButton {
+  padding: 0.5rem 1.2rem;
+  background: black;
+  color: white;
+  border: none;
+  border-radius: 2rem;
+  cursor: pointer;
+  font: inherit;
+}
+
+.mealSearchButton:hover {
+  background: #333;
+}
+
+.mealSearchButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mealSearchResults {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: 100%;
+  max-height: 180px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  padding-right: 0.3rem;
+}
+
+.mealSearchItem {
+  display: block;
+  flex-shrink: 0;
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  background: white;
+  color: black;
+  border: 1px solid #ccc;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 0.95rem;
+}
+
+.mealSearchItem:hover {
+  background: #e0e0e0;
+}
+
+.mealSearch p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #666;
+}
+
+/* Scrollbars */
+
+.foodDetails::-webkit-scrollbar,
+.mealSearchResults::-webkit-scrollbar {
+  width: 5px;
+}
+
+.foodDetails::-webkit-scrollbar-thumb,
+.mealSearchResults::-webkit-scrollbar-thumb {
+  background: #aaa;
+  border-radius: 10px;
+}
+
+.foodDetails::-webkit-scrollbar-track,
+.mealSearchResults::-webkit-scrollbar-track {
+  background: transparent;
+}
