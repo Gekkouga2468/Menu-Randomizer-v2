@@ -4,6 +4,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from flask_limiter import Limiter
 from dotenv import load_dotenv
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError, DuplicateKeyError
@@ -35,23 +36,41 @@ SPOONACULAR_API_KEY = os.getenv("SPOONACULAR_API_KEY")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL")
 
-
 # Initialize Firebase Admin SDK
 FIREBASE_CREDENTIALS = os.getenv("FIREBASE_CREDENTIALS")
-
-if not FIREBASE_CREDENTIALS:
-    raise RuntimeError("FIREBASE_CREDENTIALS is missing from .env")
-
-firebase_credentials_path = (
-    Path(__file__).resolve().parent / FIREBASE_CREDENTIALS
-).resolve()
-
-if not firebase_credentials_path.is_file():
-    raise RuntimeError("Firebase service account file not found")
+FIREBASE_CREDENTIALS_JSON = os.getenv("FIREBASE_CREDENTIALS_JSON")
 
 if not firebase_admin._apps:
-    cred = credentials.Certificate(str(firebase_credentials_path))
+
+    # Production deployment
+    if FIREBASE_CREDENTIALS_JSON:
+        cred = credentials.Certificate(
+            json.loads(FIREBASE_CREDENTIALS_JSON)
+        )
+
+    # Local development
+    elif FIREBASE_CREDENTIALS:
+        firebase_credentials_path = (
+            Path(__file__).resolve().parent
+            / FIREBASE_CREDENTIALS
+        ).resolve()
+
+        if not firebase_credentials_path.is_file():
+            raise RuntimeError(
+                "Firebase service account file not found"
+            )
+
+        cred = credentials.Certificate(
+            str(firebase_credentials_path)
+        )
+
+    else:
+        raise RuntimeError(
+            "Firebase credentials are missing"
+        )
+
     firebase_admin.initialize_app(cred)
+
 
 
 if not MONGO_URI:
@@ -85,15 +104,36 @@ app = Flask(__name__)
 # Limit incoming request bodies to 2 MB
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
-# Allow the React frontend to communicate with Flask
+# Allow local and deployed frontends
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173"
+]
+
+frontend_url = os.getenv("FRONTEND_URL")
+
+if frontend_url:
+    allowed_origins.append(frontend_url.rstrip("/"))
+
 CORS(app, resources={
     r"/api/*": {
-        "origins": [
-            "http://localhost:5173",
-            "http://127.0.0.1:5173"
-        ]
+        "origins": allowed_origins
     }
 })
+
+# Limit excessive AI API usage
+limiter = Limiter(
+    key_func=lambda: request.remote_addr,
+    app=app,
+    default_limits=[],
+    storage_uri="memory://"
+)
+
+@app.errorhandler(429)
+def handle_rate_limit(error):
+    return jsonify({
+        "error": "Too many requests. Please wait a minute."
+    }), 429
 
 # Test MongoDB Atlas connection
 @app.route("/api/db-test", methods=["GET"])
@@ -3022,10 +3062,16 @@ def import_guest_menu():
 # ==================================================
 # OpenRouter AI dish recommendations
 # ==================================================
-
 @app.route("/api/ai/suggestions", methods=["POST"])
 @firebase_required
 def generate_ai_suggestions():
+
+    # Apply rate limit after Firebase authentication
+    with limiter.limit(
+        "5 per minute",
+        key_func=lambda: request.firebase_uid
+    ):
+        pass
 
     # Verify OpenRouter configuration
     if not OPENROUTER_API_KEY or not OPENROUTER_MODEL:
@@ -3183,13 +3229,6 @@ def generate_ai_suggestions():
             timeout=30
         )
 
-        # Temporary debugging
-        print("OpenRouter model:", OPENROUTER_MODEL)
-        print("OpenRouter status:", response.status_code)
-
-        if not response.ok:
-            print("OpenRouter error:", response.text)
-
         # Handle API rate limits
         if response.status_code == 429:
             return jsonify({
@@ -3205,15 +3244,9 @@ def generate_ai_suggestions():
 
         result = response.json()
 
-        # Temporary debugging
-        print("OpenRouter response:", json.dumps(result, indent=2))
-
         choice = result["choices"][0]
         message = choice["message"]
         content = message.get("content")
-
-        print("Finish reason:", choice.get("finish_reason"))
-        print("Token usage:", result.get("usage"))
 
         # Prevent parsing an empty AI response
         if not isinstance(content, str) or not content.strip():
@@ -3299,4 +3332,8 @@ def generate_ai_suggestions():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", 5000)),
+        debug=False
+    )
