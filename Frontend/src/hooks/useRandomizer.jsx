@@ -18,6 +18,7 @@ export default function useRandomizer({
   setRotation,
   velocity,
   skipAnimation,
+  readOnly = false,
   isGuest,
   activeMenuId,
   refreshCloudMenu,
@@ -93,7 +94,8 @@ export default function useRandomizer({
         const selection = await randomizeMenuDish(activeMenuId);
 
         const cardPositionIndex =
-          cards.findIndex((card) => card.id === selection.cardId) + 2;
+          cards.findIndex((card) => card.id === selection.cardId) +
+          (readOnly ? 1 : 2);
 
         const targetAngle = -(cardPositionIndex - 1) * (360 / quantity);
 
@@ -136,7 +138,7 @@ export default function useRandomizer({
           availableDishes[Math.floor(Math.random() * availableDishes.length)];
 
         const cardPositionIndex =
-          cards.findIndex((c) => c.id === matchingCard.id) + 2;
+          cards.findIndex((c) => c.id === matchingCard.id) + (readOnly ? 1 : 2);
 
         const targetAngle = -(cardPositionIndex - 1) * (360 / quantity);
 

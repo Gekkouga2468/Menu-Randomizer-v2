@@ -7,6 +7,8 @@ export default function MenuManager({
   onCreateMenu,
   onRenameMenu,
   onDeleteMenu,
+  onRemoveSharedMenu,
+  readOnly = false,
 }) {
   return (
     <div className="menuManager">
@@ -29,6 +31,7 @@ export default function MenuManager({
               {menus.map((menu) => (
                 <option key={menu.id} value={menu.id}>
                   {menu.title}
+                  {menu.readOnly ? " (Shared)" : ""}
                 </option>
               ))}
             </select>
@@ -36,27 +39,45 @@ export default function MenuManager({
             <p className="menuManagerMessage">No menus yet</p>
           )}
 
+          {readOnly && (
+            <p className="menuManagerMessage">Shared menu — Read only</p>
+          )}
+
           <div className="menuManagerActions">
             <button type="button" onClick={onCreateMenu}>
               Create
             </button>
 
-            <button
-              type="button"
-              onClick={onRenameMenu}
-              disabled={!activeMenuId}
-            >
-              Rename
-            </button>
+            {!readOnly && (
+              <>
+                <button
+                  type="button"
+                  onClick={onRenameMenu}
+                  disabled={!activeMenuId}
+                >
+                  Rename
+                </button>
 
-            <button
-              type="button"
-              className="menuManagerDelete"
-              onClick={onDeleteMenu}
-              disabled={!activeMenuId}
-            >
-              Delete
-            </button>
+                <button
+                  type="button"
+                  className="menuManagerDelete"
+                  onClick={onDeleteMenu}
+                  disabled={!activeMenuId}
+                >
+                  Delete
+                </button>
+              </>
+            )}
+
+            {readOnly && (
+              <button
+                type="button"
+                className="menuManagerDelete"
+                onClick={onRemoveSharedMenu}
+              >
+                Remove
+              </button>
+            )}
           </div>
         </>
       )}

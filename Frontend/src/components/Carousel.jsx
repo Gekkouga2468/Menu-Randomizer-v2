@@ -1,6 +1,13 @@
 import CategoryCard from "./CategoryCard";
 
-export default function Carousel({ cards, didDrag, state, assets, handlers }) {
+export default function Carousel({
+  cards,
+  didDrag,
+  state,
+  assets,
+  handlers,
+  readOnly = false,
+}) {
   const {
     selectedCard,
     isMenuClicked,
@@ -54,21 +61,24 @@ export default function Carousel({ cards, didDrag, state, assets, handlers }) {
       onPointerCancel={onPointerUp}
       onPointerLeave={onPointerUp}
     >
-      <div
-        className={`card defaultCard ${
-          selectedCard !== null ? "collapsed" : ""
-        }`}
-        style={{ "--position": 1 }}
-        onClick={selectedCard === null ? onNewCard : undefined}
-      >
-        <img src={plusIcon} alt="Add card" draggable={false} />
-      </div>
+      {!readOnly && (
+        <div
+          className={`card defaultCard ${
+            selectedCard !== null ? "collapsed" : ""
+          }`}
+          style={{ "--position": 1 }}
+          onClick={selectedCard === null ? onNewCard : undefined}
+        >
+          <img src={plusIcon} alt="Add card" draggable={false} />
+        </div>
+      )}
 
       {cards.map((card, index) => (
         <CategoryCard
           key={card.id}
           card={card}
           index={index}
+          readOnly={readOnly}
           selectedCard={selectedCard}
           isEditing={isEditing}
           editTitle={editTitle}

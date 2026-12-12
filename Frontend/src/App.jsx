@@ -32,7 +32,7 @@ import AuthButton from "./components/AuthButton";
 import MenuManager from "./components/MenuManager";
 import FoodDetails from "./components/FoodDetails";
 import MealSearch from "./components/MealSearch";
-import SharedMenu from "./components/SharedMenu";
+import AISuggestions from "./components/AISuggestions";
 
 import useLocalStorageState from "./hooks/useLocalStorageState";
 import useCarouselDrag from "./hooks/useCarouselDrag";
@@ -55,20 +55,18 @@ import {
   shareMenu,
   disableMenuSharing,
   importGuestMenu,
+  getSharedMenu,
+  addMenuDish,
 } from "./services/menuService";
 import { auth } from "./firebase";
 
 export default function App() {
   const shareId = new URLSearchParams(window.location.search).get("share");
 
-  if (shareId) {
-    return <SharedMenu shareId={shareId} />;
-  }
-
-  return <MenuRandomizer />;
+  return <MenuRandomizer initialShareId={shareId} />;
 }
 
-function MenuRandomizer() {
+function MenuRandomizer({ initialShareId }) {
   // Authentication state
   const { user, loading: authLoading, isGuest } = useAuth();
   /* ==================================================
@@ -94,6 +92,76 @@ function MenuRandomizer() {
   const [userMenus, setUserMenus] = useState([]);
   const [activeMenuId, setActiveMenuId] = useState(null);
 
+  // Shared menus saved in this browser
+  const [sharedMenus, setSharedMenus] = useLocalStorageState(
+    "shared-menus",
+    [],
+  );
+
+  const [activeSharedId, setActiveSharedId] = useState(initialShareId);
+
+  const [sharedMenu, setSharedMenu] = useState(null);
+  const [sharedLoading, setSharedLoading] = useState(false);
+  const [sharedError, setSharedError] = useState("");
+
+  // Independent randomizer progress for each shared menu
+  const [sharedProgress, setSharedProgress] = useLocalStorageState(
+    "shared-menu-progress",
+    {},
+  );
+
+  const isSharedMode = Boolean(activeSharedId);
+  const isLocalMode = isGuest || isSharedMode;
+
+  const currentSharedProgress = sharedProgress[activeSharedId] || {};
+
+  // Update progress for the currently selected shared menu
+  const updateSharedProgress = (field, value, fallback) => {
+    setSharedProgress((prev) => {
+      const current = prev[activeSharedId] || {};
+
+      const nextValue =
+        typeof value === "function" ? value(current[field] ?? fallback) : value;
+
+      return {
+        ...prev,
+        [activeSharedId]: {
+          ...current,
+          [field]: nextValue,
+        },
+      };
+    });
+  };
+
+  const setSharedCycleIndex = (value) => {
+    updateSharedProgress("cycleIndex", value, 0);
+  };
+
+  const setSharedUsedDishIds = (value) => {
+    setSharedProgress((prev) => {
+      const current = prev[activeSharedId] || {};
+      const previousIds = new Set(current.usedDishIds || []);
+
+      const nextIds = typeof value === "function" ? value(previousIds) : value;
+
+      return {
+        ...prev,
+        [activeSharedId]: {
+          ...current,
+          usedDishIds: [...nextIds],
+        },
+      };
+    });
+  };
+
+  const setSharedHistoryItems = (value) => {
+    updateSharedProgress("history", value, []);
+  };
+
+  const setSharedCardCycle = (value) => {
+    updateSharedProgress("cardCycle", value, []);
+  };
+
   // Cloud menu loading and error states
   const [menusLoading, setMenusLoading] = useState(false);
   const [menusError, setMenusError] = useState("");
@@ -109,7 +177,11 @@ function MenuRandomizer() {
   const menuRequestId = useRef(0);
 
   // Select categories based on authentication
-  const cards = isGuest ? guestCards : cloudCards;
+  const cards = isSharedMode
+    ? sharedMenu?.categories || []
+    : isGuest
+      ? guestCards
+      : cloudCards;
   const setCards = setGuestCards;
 
   /*
@@ -129,9 +201,36 @@ function MenuRandomizer() {
   // Cloud category order
   const [cloudCardCycle, setCloudCardCycle] = useState([]);
 
-  // Select category order based on authentication
-  const cardCycle = isGuest ? guestCardCycle : cloudCardCycle;
-  const setCardCycle = isGuest ? setGuestCardCycle : setCloudCardCycle;
+  const savedSharedCycle = currentSharedProgress.cardCycle || [];
+
+  const sharedCycle = [
+    ...savedSharedCycle
+      .map((item) => {
+        const category = cards.find((card) => card.id === item.id);
+
+        return category ? { id: category.id, title: category.title } : null;
+      })
+      .filter(Boolean),
+
+    ...cards
+      .filter((card) => !savedSharedCycle.some((item) => item.id === card.id))
+      .map((card) => ({
+        id: card.id,
+        title: card.title,
+      })),
+  ];
+
+  const cardCycle = isSharedMode
+    ? sharedCycle
+    : isGuest
+      ? guestCardCycle
+      : cloudCardCycle;
+
+  const setCardCycle = isSharedMode
+    ? setSharedCardCycle
+    : isGuest
+      ? setGuestCardCycle
+      : setCloudCardCycle;
 
   /* ==================================================
      UI state
@@ -160,9 +259,13 @@ function MenuRandomizer() {
   // Cloud randomizer cycle
   const [cloudCycleIndex, setCloudCycleIndex] = useState(0);
 
-  const cycleIndex = isGuest ? guestCycleIndex : cloudCycleIndex;
+  const cycleIndex = isSharedMode
+    ? (currentSharedProgress.cycleIndex ?? 0)
+    : isGuest
+      ? guestCycleIndex
+      : cloudCycleIndex;
 
-  const setCycleIndex = setGuestCycleIndex;
+  const setCycleIndex = isSharedMode ? setSharedCycleIndex : setGuestCycleIndex;
   /*
     Stores dish IDs that have already been used.
     Saved as an array in localStorage and restored as a Set.
@@ -181,15 +284,24 @@ function MenuRandomizer() {
   // Cloud used dishes
   const [cloudUsedDishIds, setCloudUsedDishIds] = useState(new Set());
 
-  const usedDishIds = isGuest ? guestUsedDishIds : cloudUsedDishIds;
+  const usedDishIds = isSharedMode
+    ? new Set(currentSharedProgress.usedDishIds || [])
+    : isGuest
+      ? guestUsedDishIds
+      : cloudUsedDishIds;
 
-  const setUsedDishIds = setGuestUsedDishIds;
+  const setUsedDishIds = isSharedMode
+    ? setSharedUsedDishIds
+    : setGuestUsedDishIds;
 
   // Used when the user clicks a crossed-out dish and wants to restore it.
   const [restoreDish, setRestoreDish] = useState(null);
 
   // Help / manual modal state.
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+
+  // AI recommendation modal
+  const [isAIOpen, setIsAIOpen] = useState(false);
 
   // Prevents auto-opening the help modal more than once.
   const [hasSeenHelp, setHasSeenHelp] = useLocalStorageState(
@@ -213,17 +325,21 @@ function MenuRandomizer() {
   // Cloud selection history
   const [cloudHistoryItems, setCloudHistoryItems] = useState([]);
 
-  const historyItems = isGuest ? guestHistoryItems : cloudHistoryItems;
+  const historyItems = isSharedMode
+    ? currentSharedProgress.history || []
+    : isGuest
+      ? guestHistoryItems
+      : cloudHistoryItems;
 
-  const setHistoryItems = setGuestHistoryItems;
-
+  const setHistoryItems = isSharedMode
+    ? setSharedHistoryItems
+    : setGuestHistoryItems;
   /* ==================================================
      Derived values
      ================================================== */
 
   // +1 accounts for the "add new card" slot in the carousel.
-  const quantity = cards.length + 1;
-
+  const quantity = Math.max(1, cards.length + (isSharedMode ? 0 : 1));
   // The full card object for the currently selected card.
   const activeCardData = cards.find((card) => card.id === selectedCard);
 
@@ -364,7 +480,8 @@ function MenuRandomizer() {
     setRotation,
     velocity,
     skipAnimation,
-    isGuest,
+    readOnly: isSharedMode,
+    isGuest: isLocalMode,
     activeMenuId,
     refreshCloudMenu,
     categoryProcessing,
@@ -417,6 +534,10 @@ function MenuRandomizer() {
       setUserMenus((prev) => [...prev, newMenu]);
 
       // Automatically select the newly created menu
+      setActiveSharedId(null);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("share");
+      window.history.replaceState({}, "", url);
       setActiveMenuId(newMenu.id);
     } catch (error) {
       console.error("Failed to create menu:", error);
@@ -428,53 +549,76 @@ function MenuRandomizer() {
   };
 
   // Switch between cloud menus
+
   const handleSelectMenu = (menuId) => {
     if (
-      !user ||
       menuProcessing ||
+      categoryProcessing ||
       activeMenuLoading ||
+      sharedLoading ||
       isSpinningState ||
       result
     )
       return;
 
-    // Ignore the currently selected menu
-    if (menuId === activeMenuId) return;
-
-    // Verify the menu exists in the user's menu list
-    if (!userMenus.some((menu) => menu.id === menuId)) {
-      return;
-    }
-
-    // Reset UI states
     setSelectedCard(null);
     setSelectedDish(null);
     setRestoreDish(null);
     setShowDeleteConfirm(false);
     setCardToDelete(null);
 
-    // Close panels
     setIsMenuClicked(false);
     setIsHistoryOpen(false);
 
-    // Reset carousel movement
     setRotation(0);
     velocity.current = 0;
     isDragging.current = false;
 
-    // Reset category editing states
     resetUIState();
-
-    // Clear previous errors
     setMenusError("");
     setActiveMenuError("");
+    setSharedError("");
 
-    // Select the new cloud menu
-    setActiveMenuId(menuId);
+    // Select a shared menu
+    if (menuId.startsWith("shared:")) {
+      setActiveMenuId(null);
+      setActiveSharedId(menuId.slice(7));
+      const url = new URL(window.location.href);
+      url.searchParams.set("share", menuId.slice(7));
+      window.history.replaceState({}, "", url);
+      return;
+    }
+
+    // Select an owned menu or return to guest mode
+    setActiveSharedId(null);
+    setActiveMenuId(menuId === "guest" ? null : menuId);
+
+    const url = new URL(window.location.href);
+    url.searchParams.delete("share");
+    window.history.replaceState({}, "", url);
+  };
+
+  const handleRemoveSharedMenu = () => {
+    if (!activeSharedId) return;
+
+    if (!window.confirm("Remove this shared menu?")) return;
+
+    setSharedMenus((prev) =>
+      prev.filter((menu) => menu.shareId !== activeSharedId),
+    );
+
+    setSharedProgress((prev) => {
+      const next = { ...prev };
+      delete next[activeSharedId];
+      return next;
+    });
+
+    handleSelectMenu(user ? userMenus[0]?.id || "guest" : "guest");
   };
 
   // Rename the currently selected cloud menu
   const handleRenameMenu = async () => {
+    if (isSharedMode) return;
     if (!user || !activeMenuId || menuProcessing || activeMenuLoading) return;
 
     // Find the currently selected menu
@@ -527,6 +671,7 @@ function MenuRandomizer() {
 
   // Delete the currently selected cloud menu
   const handleDeleteMenu = async () => {
+    if (isSharedMode) return;
     if (!user || !activeMenuId || menuProcessing || activeMenuLoading) return;
 
     const menuId = activeMenuId;
@@ -594,6 +739,7 @@ function MenuRandomizer() {
 
   // Enable sharing and generate a link
   const handleShareMenu = async () => {
+    if (isSharedMode) return;
     if (!activeMenuId || menuProcessing) return;
 
     setMenuProcessing(true);
@@ -620,6 +766,7 @@ function MenuRandomizer() {
 
   // Disable sharing
   const handleDisableSharing = async () => {
+    if (isSharedMode) return;
     if (!activeMenuId || menuProcessing) return;
 
     setMenuProcessing(true);
@@ -692,6 +839,10 @@ function MenuRandomizer() {
       setUserMenus(menus);
 
       // Select the imported menu
+      setActiveSharedId(null);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("share");
+      window.history.replaceState({}, "", url);
       setActiveMenuId(importedMenu.id);
 
       alert("Guest menu imported successfully!");
@@ -702,12 +853,61 @@ function MenuRandomizer() {
     }
   };
 
+  // Add an AI-recommended dish to the current cloud menu
+  const handleAddSuggestedDish = async (suggestion) => {
+    if (
+      !user ||
+      isGuest ||
+      isSharedMode ||
+      !activeMenuId ||
+      activeMenuLoading ||
+      activeMenu?.id !== activeMenuId ||
+      categoryProcessing ||
+      menuProcessing ||
+      result
+    ) {
+      throw new Error("Menu is not available for editing.");
+    }
+
+    const category = cards.find(
+      (card) => String(card.id) === suggestion.categoryId,
+    );
+
+    if (!category) {
+      throw new Error("Category no longer exists.");
+    }
+
+    // Prevent adding a duplicate dish
+    const normalize = (name) => name.trim().toLowerCase();
+
+    const alreadyExists = cards.some((card) =>
+      card.dishes.some(
+        (dish) => normalize(dish.name) === normalize(suggestion.name),
+      ),
+    );
+
+    if (alreadyExists) {
+      throw new Error("This dish already exists in your menu.");
+    }
+
+    setCategoryProcessing(true);
+
+    try {
+      await addMenuDish(activeMenuId, suggestion.categoryId, suggestion.name);
+
+      await refreshCloudMenu(activeMenuId);
+    } finally {
+      setCategoryProcessing(false);
+    }
+  };
+
   /* ==================================================
      Card / category actions
      ================================================== */
 
   // Creates a new empty category card
   const newCard = async () => {
+    if (isSharedMode) return;
     if (authLoading || categoryProcessing) return;
 
     // Guest mode
@@ -772,17 +972,21 @@ function MenuRandomizer() {
     Rotates the carousel so the chosen card comes to the front,
     then opens that card.
   */
-  const handleSelectCard = (position, id) => {
+  const handleSelectCard = (_position, id) => {
     if (
       authLoading ||
       isSpinningState ||
       categoryProcessing ||
       menuProcessing ||
-      (!isGuest && (activeMenuLoading || activeMenu?.id !== activeMenuId))
+      sharedLoading ||
+      (!isLocalMode && (activeMenuLoading || activeMenu?.id !== activeMenuId))
     )
       return;
 
-    const angle = (position - 1) * (360 / quantity);
+    const cardPosition =
+      cards.findIndex((card) => card.id === id) + (isSharedMode ? 1 : 2);
+    if (!cards.some((card) => card.id === id)) return;
+    const angle = (cardPosition - 1) * (360 / quantity);
 
     setRotation(-angle);
     setSelectedCard(id);
@@ -803,6 +1007,7 @@ function MenuRandomizer() {
      ================================================== */
 
   const handleOpenDeleteConfirm = (card) => {
+    if (isSharedMode) return;
     setCardToDelete(card);
     setShowDeleteConfirm(true);
   };
@@ -813,6 +1018,7 @@ function MenuRandomizer() {
   };
 
   const handleDeleteCard = async () => {
+    if (isSharedMode) return;
     if (!cardToDelete || authLoading || categoryProcessing) {
       return;
     }
@@ -898,9 +1104,9 @@ function MenuRandomizer() {
     const reorderedCycle = arrayMove(cardCycle, oldIndex, newIndex);
 
     // Guest mode
-    if (isGuest) {
+    if (isLocalMode) {
       setCardCycle(reorderedCycle);
-      setGuestCycleIndex(0);
+      setCycleIndex(0);
       return;
     }
 
@@ -979,7 +1185,7 @@ function MenuRandomizer() {
     if (!selectedDish || categoryProcessing || authLoading) return;
 
     // Cloud mode
-    if (!isGuest) {
+    if (!isLocalMode) {
       if (!activeMenuId) return;
 
       setCategoryProcessing(true);
@@ -1035,7 +1241,7 @@ function MenuRandomizer() {
     if (!restoreDish || categoryProcessing || authLoading) return;
 
     // Cloud mode
-    if (!isGuest) {
+    if (!isLocalMode) {
       if (!activeMenuId) return;
 
       setCategoryProcessing(true);
@@ -1155,6 +1361,54 @@ function MenuRandomizer() {
      Effects
      ================================================== */
 
+  // Retrieve the original shared menu
+  useEffect(() => {
+    let cancelled = false;
+
+    setSharedMenu(null);
+    setSharedError("");
+    setSharedLoading(false);
+
+    if (!activeSharedId) return;
+
+    async function loadSharedMenu() {
+      setSharedLoading(true);
+
+      try {
+        const data = await getSharedMenu(activeSharedId);
+
+        if (cancelled) return;
+
+        setSharedMenu(data);
+
+        // Save the shared menu reference in this browser
+        setSharedMenus((prev) => [
+          ...prev.filter((menu) => menu.shareId !== activeSharedId),
+          {
+            id: `shared:${activeSharedId}`,
+            shareId: activeSharedId,
+            title: data.title,
+            readOnly: true,
+          },
+        ]);
+      } catch {
+        if (!cancelled) {
+          setSharedError("This shared menu is no longer available.");
+        }
+      } finally {
+        if (!cancelled) {
+          setSharedLoading(false);
+        }
+      }
+    }
+
+    loadSharedMenu();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSharedId, setSharedMenus]);
+
   // Retrieve cloud menus when authentication changes
   useEffect(() => {
     if (authLoading) return;
@@ -1211,6 +1465,10 @@ function MenuRandomizer() {
     // Invalidate previous menu requests
     menuRequestId.current++;
     setResult(null);
+    setIsAIOpen(false);
+
+    // Clear previous active menu data
+    setActiveMenu(null);
 
     // Clear previous active menu data
     setActiveMenu(null);
@@ -1222,20 +1480,27 @@ function MenuRandomizer() {
     setActiveMenuError("");
     setActiveMenuLoading(false);
 
-    if (authLoading || !user || !activeMenuId) return;
-
+    if (authLoading || !user || !activeMenuId || isSharedMode) return;
     refreshCloudMenu(activeMenuId);
 
     return () => {
       // Ignore unfinished requests after switching menus
       menuRequestId.current++;
     };
-  }, [user, authLoading, activeMenuId, refreshCloudMenu, setResult]);
+  }, [
+    user,
+    authLoading,
+    activeMenuId,
+    refreshCloudMenu,
+    setResult,
+    isSharedMode,
+  ]);
   // Recover a pending cloud randomizer selection
   useEffect(() => {
     if (
       authLoading ||
       isGuest ||
+      isSharedMode ||
       !activeMenu ||
       activeMenu.id !== activeMenuId ||
       isSpinningState ||
@@ -1272,6 +1537,7 @@ function MenuRandomizer() {
   }, [
     authLoading,
     isGuest,
+    isSharedMode,
     activeMenu,
     activeMenuId,
     isSpinningState,
@@ -1322,12 +1588,14 @@ function MenuRandomizer() {
     Idle carousel animation:
     rotates slowly when the user is not interacting with the UI.
   */
+
   useEffect(() => {
     if (
       selectedCard !== null ||
       isHistoryOpen ||
       isMenuClicked ||
       isHelpOpen ||
+      isAIOpen ||
       isSpinningState ||
       result !== null
     ) {
@@ -1349,9 +1617,11 @@ function MenuRandomizer() {
     isHistoryOpen,
     isMenuClicked,
     isHelpOpen,
+    isAIOpen,
     isSpinningState,
     result,
   ]);
+
   /* ==================================================
      Render
      ================================================== */
@@ -1363,6 +1633,7 @@ function MenuRandomizer() {
           !isMenuClicked &&
           !isHistoryOpen &&
           !isHelpOpen &&
+          !isAIOpen &&
           !isSpinningState &&
           !result && (
             <div
@@ -1372,24 +1643,56 @@ function MenuRandomizer() {
               onPointerUp={(e) => e.stopPropagation()}
             >
               <AuthButton />
-              {user && !authLoading && (
-                <MenuManager
-                  menus={userMenus}
-                  activeMenuId={activeMenuId}
-                  loading={
-                    menusLoading ||
-                    menuProcessing ||
-                    activeMenuLoading ||
-                    categoryProcessing
-                  }
-                  error={menusError || activeMenuError}
-                  onSelectMenu={handleSelectMenu}
-                  onCreateMenu={handleCreateMenu}
-                  onRenameMenu={handleRenameMenu}
-                  onDeleteMenu={handleDeleteMenu}
-                />
-              )}{" "}
+              {!authLoading &&
+                (user || sharedMenus.length > 0 || isSharedMode) && (
+                  <MenuManager
+                    menus={[
+                      ...(user
+                        ? userMenus
+                        : [{ id: "guest", title: "Guest Menu" }]),
+                      ...sharedMenus,
+                      ...(isSharedMode &&
+                      !sharedMenus.some((m) => m.shareId === activeSharedId)
+                        ? [
+                            {
+                              id: `shared:${activeSharedId}`,
+                              title: "Shared menu",
+                              readOnly: true,
+                            },
+                          ]
+                        : []),
+                    ]}
+                    activeMenuId={
+                      isSharedMode
+                        ? `shared:${activeSharedId}`
+                        : activeMenuId || (isGuest ? "guest" : "")
+                    }
+                    loading={
+                      menusLoading ||
+                      menuProcessing ||
+                      activeMenuLoading ||
+                      categoryProcessing ||
+                      sharedLoading
+                    }
+                    error={sharedError || menusError || activeMenuError}
+                    readOnly={isSharedMode}
+                    onSelectMenu={handleSelectMenu}
+                    onCreateMenu={
+                      user
+                        ? handleCreateMenu
+                        : () => alert("Please sign in to create a cloud menu.")
+                    }
+                    onRenameMenu={
+                      user && !isSharedMode ? handleRenameMenu : undefined
+                    }
+                    onDeleteMenu={
+                      user && !isSharedMode ? handleDeleteMenu : undefined
+                    }
+                    onRemoveSharedMenu={handleRemoveSharedMenu}
+                  />
+                )}
               {user &&
+                !isSharedMode &&
                 !authLoading &&
                 activeMenuId &&
                 activeMenu?.id === activeMenuId && (
@@ -1419,6 +1722,30 @@ function MenuRandomizer() {
                         Disable Sharing
                       </button>
                     )}
+
+                    {user &&
+                      !isGuest &&
+                      !isSharedMode &&
+                      activeMenuId &&
+                      activeMenu?.id === activeMenuId &&
+                      cards.length > 0 && (
+                        <div className="menuShareActions">
+                          <button
+                            type="button"
+                            onClick={() => setIsAIOpen(true)}
+                            disabled={
+                              authLoading ||
+                              menuProcessing ||
+                              categoryProcessing ||
+                              activeMenuLoading ||
+                              isSpinningState ||
+                              Boolean(result)
+                            }
+                          >
+                            AI Suggestions
+                          </button>
+                        </div>
+                      )}
                   </div>
                 )}
               {user && !authLoading && guestCards.length > 0 && (
@@ -1504,6 +1831,7 @@ function MenuRandomizer() {
         </div>
 
         <Carousel
+          readOnly={isSharedMode}
           cards={cards}
           didDrag={didDrag}
           state={carouselState}
@@ -1516,6 +1844,7 @@ function MenuRandomizer() {
         !isMenuClicked &&
         !isHistoryOpen &&
         !isHelpOpen &&
+        !isAIOpen &&
         !result && (
           <button
             className="startButton"
@@ -1525,7 +1854,11 @@ function MenuRandomizer() {
               categoryProcessing ||
               isSpinningState ||
               menuProcessing ||
-              (!isGuest &&
+              sharedLoading ||
+              menusLoading ||
+              cards.length === 0 ||
+              (isSharedMode && !sharedMenu) ||
+              (!isLocalMode &&
                 (!activeMenuId ||
                   activeMenuLoading ||
                   activeMenu?.id !== activeMenuId))
@@ -1535,7 +1868,7 @@ function MenuRandomizer() {
           </button>
         )}
 
-      {showInput && !isEditing && (
+      {!isSharedMode && showInput && !isEditing && (
         <DecisionModal
           backdropClassName="resultBackdrop"
           contentClassName="resultModal addDishModal"
@@ -1571,7 +1904,7 @@ function MenuRandomizer() {
         </DecisionModal>
       )}
 
-      {showDeleteConfirm && (
+      {!isSharedMode && showDeleteConfirm && (
         <DecisionModal
           backdropClassName="resultBackdrop"
           contentClassName="resultModal deleteModal"
@@ -1605,7 +1938,7 @@ function MenuRandomizer() {
           onConfirm={() => {
             if (categoryProcessing) return;
 
-            if (isGuest) {
+            if (isLocalMode) {
               addToHistory({
                 dishName: result.dish,
                 source: "random",
@@ -1671,6 +2004,15 @@ function MenuRandomizer() {
           actionsClassName="resultActions"
           cancelButtonClassName="resultDecline"
           confirmButtonClassName="resultAccept"
+        />
+      )}
+
+      {isAIOpen && user && !isGuest && !isSharedMode && activeMenuId && (
+        <AISuggestions
+          key={`${user.uid}:${activeMenuId}`}
+          cards={cards}
+          onAddDish={handleAddSuggestedDish}
+          onClose={() => setIsAIOpen(false)}
         />
       )}
 

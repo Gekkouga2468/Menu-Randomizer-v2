@@ -14,3 +14,20 @@ export function getMealDetails(mealId) {
 export function getFoodNutrition(foodName) {
   return apiRequest(`/nutrition/search?q=${encodeURIComponent(foodName)}`);
 }
+
+// Generate AI dish recommendations using OpenRouter
+export function getAISuggestions(categories) {
+  return apiRequest("/ai/suggestions", {
+    method: "POST",
+    requiresAuth: true,
+    body: {
+      categories: categories.map((category) => ({
+        id: String(category.id),
+        title: category.title,
+        dishes: category.dishes.map((dish) => ({
+          name: dish.name,
+        })),
+      })),
+    },
+  });
+}

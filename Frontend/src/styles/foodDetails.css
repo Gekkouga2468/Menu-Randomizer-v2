@@ -157,3 +157,116 @@
 .mealSearchResults::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ==================================================
+   AI Suggestions
+   ================================================== */
+
+.aiSuggestionsModal {
+  width: 420px;
+  max-width: 92vw;
+}
+
+.aiSuggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  width: 100%;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.aiMessage {
+  text-align: center;
+  font-size: 0.95rem;
+  color: #555;
+  margin: 0.5rem 0;
+}
+
+.aiSuggestionsList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 45vh;
+  overflow-y: auto;
+  padding-right: 0.3rem;
+}
+
+.aiSuggestionItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: white;
+  border: 1px solid #ccc;
+  border-radius: 0.6rem;
+  padding: 0.8rem;
+  flex-shrink: 0;
+}
+
+.aiSuggestionInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  text-align: left;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aiSuggestionInfo strong {
+  font-size: 1rem;
+}
+
+.aiSuggestionInfo span {
+  font-size: 0.85rem;
+  color: #666;
+}
+
+.aiAddButton {
+  background: black;
+  color: white;
+  border: none;
+  border-radius: 1rem;
+  padding: 0.5rem 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.aiAddButton:hover {
+  background: #333;
+}
+
+.aiAddButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.aiError {
+  color: #b91c1c;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.aiLoading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1rem;
+  gap: 0.5rem;
+}
+
+.aiSpinner {
+  width: 30px;
+  height: 30px;
+  border: 3px solid #ddd;
+  border-top-color: #cece04;
+  border-radius: 50%;
+  animation: aiSpin 0.8s linear infinite;
+}
+
+@keyframes aiSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

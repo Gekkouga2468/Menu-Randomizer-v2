@@ -5,6 +5,7 @@ import DecisionModal from "./modals/DecisionModal";
 export default function CategoryCard({
   card,
   index,
+  readOnly = false,
   selectedCard,
   isEditing,
   editTitle,
@@ -28,16 +29,17 @@ export default function CategoryCard({
   updateFade,
 }) {
   const isActive = selectedCard === card.id;
+  const position = index + (readOnly ? 1 : 2);
 
   return (
     <div
       className={`card ${isActive ? "active" : ""} ${
         selectedCard !== null && !isActive ? "collapsed" : ""
       } ${isActive && isEditing ? "editingCard" : ""}`}
-      style={{ "--position": index + 2 }}
+      style={{ "--position": position }}
       onClick={() => {
         if (selectedCard === null && !didDrag.current) {
-          onSelectCard(index + 2, card.id);
+          onSelectCard(position, card.id);
         }
         didDrag.current = false;
       }}
@@ -116,7 +118,7 @@ export default function CategoryCard({
         </div>
       )}
 
-      {isActive && (
+      {isActive && !readOnly && (
         <>
           {!isEditing && (
             <CardMenu
